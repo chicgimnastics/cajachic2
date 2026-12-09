@@ -1,0 +1,92 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /movimientosStock/{id} {
+      allow read: if true;
+      allow create: if request.resource.data.keys().hasOnly(['codigo','antes','despues','delta','tipo','ventaId','fecha'])
+        && request.resource.data.codigo is string && request.resource.data.antes is int && request.resource.data.despues is int
+        && request.resource.data.antes >= -1 && request.resource.data.despues >= -1
+        && ((request.resource.data.antes == -1 || request.resource.data.despues == -1) ? request.resource.data.delta == 0 : request.resource.data.delta == request.resource.data.despues - request.resource.data.antes)
+        && request.resource.data.tipo in ['Venta','Reposición','Alta','Ajuste manual','Eliminación','Reinicio','Anulación','Cambio','Devolución']
+        && (request.resource.data.ventaId == null || request.resource.data.ventaId is string)
+        && request.resource.data.fecha == request.time;
+      allow update, delete: if false;
+    }
+    match /stock/{document=**} { allow read, write: if true; }
+    match /scanner/{document=**} { allow read, write: if true; }
+    match /precios/{document=**} { allow read, write: if true; }
+    match /contadores/ventas {
+      allow read: if true;
+      allow create: if request.resource.data.keys().hasOnly(['ultimo']) && request.resource.data.ultimo == 1;
+      allow update: if request.resource.data.keys().hasOnly(['ultimo']) && request.resource.data.ultimo is int && request.resource.data.ultimo == resource.data.ultimo + 1;
+      allow delete: if false;
+    }
+    match /configuracion/especiales {
+      allow read: if true;
+      allow create, update: if request.resource.data.keys().hasOnly(["list"]) && request.resource.data.list is list && request.resource.data.list.size() <= 30;
+      allow delete: if false;
+    }
+    match /configuracion/descuentosModelo {
+      allow read: if true;
+      allow create, update: if request.resource.data.keys().hasOnly(["list"]) && request.resource.data.list is list && request.resource.data.list.size() <= 30;
+      allow delete: if false;
+    }
+    match /configuracion/comercial {
+      allow read: if true;
+      allow create, update: if request.resource.data.keys().hasOnly(['discounts','promos','low','last'])
+        && request.resource.data.discounts is list && request.resource.data.discounts.size() == 4
+        && request.resource.data.discounts[0] is number && request.resource.data.discounts[0] >= 0 && request.resource.data.discounts[0] <= 100
+        && request.resource.data.discounts[1] is number && request.resource.data.discounts[1] >= 0 && request.resource.data.discounts[1] <= 100
+        && request.resource.data.discounts[2] is number && request.resource.data.discounts[2] >= 0 && request.resource.data.discounts[2] <= 100
+        && request.resource.data.discounts[3] is number && request.resource.data.discounts[3] >= 0 && request.resource.data.discounts[3] <= 100
+        && request.resource.data.promos is list && request.resource.data.promos.size() <= 5
+        && request.resource.data.low is int && request.resource.data.low >= 1 && request.resource.data.low <= 9999
+        && request.resource.data.last is bool;
+      allow delete: if false;
+    }
+    match /operacionesOffline/{id} {
+      allow read: if true;
+      allow create: if request.resource.data.keys().hasOnly(["tipo","eventId"]) && request.resource.data.tipo in ["open","move","close"] && request.resource.data.eventId is string;
+      allow update, delete: if false;
+    }
+    match /configuracion/caja {
+      allow read: if true;
+      allow create, update: if request.resource.data.keys().hasOnly(['activo']) && (request.resource.data.activo == null || request.resource.data.activo is string);
+      allow delete: if false;
+    }
+    match /eventos/{eventoId} {
+      allow read: if true;
+      allow create: if request.resource.data.estado == 'abierto' && request.resource.data.inicial is int && request.resource.data.inicial >= 0;
+      allow update: if (resource.data.estado == 'cerrado' && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['oculto']) && request.resource.data.oculto == true) || resource.data.estado == 'abierto' && request.resource.data.estado in ['abierto','cerrado'] && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['estado','efectivoVentas','ventas','ingresos','egresos','real','esperadoCierre','cierre']);
+      allow delete: if false;
+      match /movimientos/{movimientoId} {
+        allow read: if true;
+        allow create: if get(/databases/$(database)/documents/eventos/$(eventoId)).data.estado == 'abierto' && request.resource.data.importe is int && request.resource.data.importe > 0;
+        allow update, delete: if false;
+      }
+    }
+    match /ventas/{ventaId} {
+      allow read: if true;
+      allow create: if request.resource.data.ventaId == ventaId
+        && request.resource.data.numeroOperacion is int
+        && request.resource.data.numeroOperacion > 0
+        && getAfter(/databases/$(database)/documents/contadores/ventas).data.ultimo == request.resource.data.numeroOperacion
+        && (!exists(/databases/$(database)/documents/contadores/ventas) || get(/databases/$(database)/documents/contadores/ventas).data.ultimo < request.resource.data.numeroOperacion);
+      allow update: if (resource.data.get('anulada', false) == false
+        && resource.data.get('ajustes', []).size() == 0
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['anulada','motivoAnulacion','anuladaAt','stockDevuelto'])
+        && request.resource.data.anulada == true
+        && request.resource.data.stockDevuelto is bool
+        && request.resource.data.motivoAnulacion is string
+        && request.resource.data.motivoAnulacion.size() > 0
+        && request.resource.data.motivoAnulacion.size() <= 250
+        && request.resource.data.anuladaAt == request.time)
+        || (resource.data.get('anulada', false) == false
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['ajustes'])
+          && request.resource.data.ajustes is list
+          && request.resource.data.ajustes.size() == resource.data.get('ajustes', []).size() + 1
+          && request.resource.data.ajustes == resource.data.get('ajustes', []).concat([request.resource.data.ajustes[request.resource.data.ajustes.size()-1]]));
+      allow delete: if false;
+    }
+  }
+}

@@ -1,0 +1,2 @@
+CHIC POS 12.7.1
+Corrige la vinculacion de formularios de promociones y descuentos. Reglas identicas a 12.7. Publicar solo si no se publicaron las de 12.7. Pruebas reales pendientes.
